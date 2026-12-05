@@ -1,0 +1,7 @@
+{
+  "string": [
+    { "name": "module_desc", "value": "知络 · 只读笔记阅读器" },
+    { "name": "entryability_desc", "value": "知络主界面" },
+    { "name": "entryability_label", "value": "知络" }
+  ]
+}

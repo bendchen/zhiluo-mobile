@@ -1,0 +1,14 @@
+{
+  "app": {
+    // A1 裁定：包名一旦装上就不能改（改了等于另一个应用，本地库全丢）。
+    "bundleName": "com.zhiluo.reader",
+    "vendor": "zhiluo",
+    "versionCode": 1000000,
+    "versionName": "0.1.0",
+    // 分层图标：foreground.png + background.png + layered_image.json（同 media 目录）
+    "icon": "$media:layered_image",
+    "label": "$string:app_name",
+    "minAPIVersion": 12,
+    "targetAPIVersion": 26
+  }
+}

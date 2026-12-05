@@ -1,0 +1,19 @@
+# hvigor / ohpm 构建产物与缓存（本机生成，不入库）
+.hvigor/
+oh_modules/
+node_modules/
+build/
+entry/build/
+entry/.cxx/
+*.har
+*.hap
+*.hsp
+local.properties
+.idea/
+.DS_Store
+
+# 交叉编译产物不入库（97 MB+），构建脚本从 src-tauri/target/... 拷入
+entry/libs/arm64-v8a/*.so
+
+# 签名配置含本机证书路径与加密密码，不入库；仓库提供留空模板
+build-profile.json5

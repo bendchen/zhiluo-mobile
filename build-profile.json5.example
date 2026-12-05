@@ -1,0 +1,56 @@
+{
+  "app": {
+    // 模板：真实 build-profile.json5 不入库（含本机证书路径与加密密码）。
+    // 使用时复制为 build-profile.json5，再在 DevEco 中配置签名
+    // （File → Signing Configs → 勾选 Automatically generate signature 即可自动生成调试签名）。
+    "signingConfigs": [
+      {
+        "name": "default",
+        "type": "HarmonyOS",
+        "material": {
+          "certpath": "",
+          "keyAlias": "",
+          "keyPassword": "",
+          "profile": "",
+          "signAlg": "SHA256withECDSA",
+          "storeFile": "",
+          "storePassword": ""
+        }
+      }
+    ],
+    "products": [
+      {
+        "name": "default",
+        "runtimeOS": "HarmonyOS",
+        "signingConfig": "default",
+        // API >= 26 必须写纯版本字符串 "26.0.0"（00306042）；
+        // API 10–25 才是旧的 "5.0.0(12)" 括号写法（00308018）。
+        "compatibleSdkVersion": "26.0.0",
+        "arkTSVersion": "1.1",
+        "targetSdkVersion": "26.0.0"
+      }
+    ],
+    "buildModeSet": [
+      {
+        "name": "debug"
+      },
+      {
+        "name": "release"
+      }
+    ]
+  },
+  "modules": [
+    {
+      "name": "entry",
+      "srcPath": "./entry",
+      "targets": [
+        {
+          "name": "default",
+          "applyToProducts": [
+            "default"
+          ]
+        }
+      ]
+    }
+  ]
+}

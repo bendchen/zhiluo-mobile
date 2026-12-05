@@ -1,0 +1,7 @@
+{
+  // OHOS NAPI 标准布局：types 包名必须等于 .so 文件名，entry 用它声明依赖。
+  "name": "libwiz_ohos.so",
+  "version": "1.0.0",
+  "description": "知络 Rust core 的 NAPI 桥类型声明",
+  "types": "index.d.ts"
+}

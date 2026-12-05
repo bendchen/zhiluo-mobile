@@ -1,0 +1,10 @@
+{
+  // DevEco Studio 26.0.0 / hvigor 6.26.8（2026-11-06 实测本机版本）。
+  // ⚠️ 未跑过 hvigorw assembleHap：签名配置为空，属 P5 待办。
+  "modelVersion": "6.0.0",
+  "dependencies": {},
+  "execution": {},
+  "logging": {},
+  "debugging": {},
+  "nodeOptions": {}
+}

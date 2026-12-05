@@ -1,0 +1,13 @@
+{
+  // DevEco 26 / API 26 要求项目级 modelVersion >= 6.0.0，
+  // 且必须与 hvigor/hvigor-config.json5 的 modelVersion 一致（否则 00303024）。
+  "modelVersion": "6.0.0",
+  "name": "zhiluo",
+  "version": "0.1.0",
+  "description": "知络（ZhiLuo）· 鸿蒙只读笔记阅读器",
+  "main": "",
+  "author": "",
+  "license": "",
+  "dependencies": {},
+  "devDependencies": {}
+}

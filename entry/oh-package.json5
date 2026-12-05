@@ -1,0 +1,11 @@
+{
+  "name": "entry",
+  "version": "0.1.0",
+  "description": "知络主模块",
+  "main": "",
+  "author": "",
+  "license": "",
+  "dependencies": {
+    "libwiz_ohos.so": "file:./src/main/cpp/types/libwiz_ohos"
+  }
+}

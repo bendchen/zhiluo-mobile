@@ -1,0 +1,39 @@
+{
+  "module": {
+    "name": "entry",
+    "type": "entry",
+    "description": "$string:module_desc",
+    "mainElement": "EntryAbility",
+    // 一期定位纯阅读器，先只上手机；平板/2in1 待 UI 适配后加。
+    "deviceTypes": ["phone"],
+    "deliveryWithInstall": true,
+    "installationFree": false,
+    "pages": "$profile:main_pages",
+    "abilities": [
+      {
+        "name": "EntryAbility",
+        "srcEntry": "./ets/entryability/EntryAbility.ets",
+        "description": "$string:entryability_desc",
+        // 桌面入口图标走分层资源；单层图保留作启动窗
+        "icon": "$media:layered_image",
+        "label": "$string:entryability_label",
+        "startWindowIcon": "$media:icon",
+        "startWindowBackground": "$color:start_window_background",
+        "exported": true,
+        "skills": [
+          // API 19+ 入口 action 必须是 ohos.want.action.home（旧值 action.system.home 已失效）
+          { "entities": ["entity.system.home"], "actions": ["ohos.want.action.home"] }
+        ]
+      }
+    ],
+    "requestPermissions": [
+      // 下行需要网络；A4「使用流量下载」开关需要判断网络类型。
+      { "name": "ohos.permission.INTERNET" },
+      { "name": "ohos.permission.GET_NETWORK_INFO" },
+      // 首启选择外部笔记目录后，需要把读/写授权持久化并在冷启动时重新激活。
+      { "name": "ohos.permission.FILE_ACCESS_PERSIST" },
+      // B1 长时任务：下载期间保活。⚠️ 上架要在应用市场写用途说明（A1 上架方式待定）。
+      { "name": "ohos.permission.KEEP_BACKGROUND_RUNNING" }
+    ]
+  }
+}
