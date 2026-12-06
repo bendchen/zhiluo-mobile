@@ -40,7 +40,11 @@ export class ObjData {
   /// 设备 uuid v4（手机端独立生成一次；重装=新 uuid）
   device: string = '';
   device_name: string = '';
-  auto_check_on_start: boolean = false;
+  /// 启动时自动同步一次：**手机端不消费**（2026-12-05 裁定⑤，启动同步会卡首屏）。
+  /// 兜底值与 core 默认保持 true 一致；真正生效的只有桌面端。
+  /// 手机端的定时周期走 preferences `zhiluo_settings.syncIntervalMin`（本机偏好），
+  /// **不放这里**：settings.obj 是云端共享配置，多设备会互相覆盖。
+  auto_check_on_start: boolean = true;
   debounce_secs: number = 4;
 }
 

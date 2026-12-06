@@ -97,6 +97,95 @@ struct ActionButton {
   }
 }
 
+/// **定时同步周期选择行**（`docs/云存储定时存储逻辑.md` §6.4，2026-12-05 裁定②）。
+///
+/// 必须是 @Component + @Prop：@Builder 按值传参不会随父状态刷新（见 KvRow 注释）。
+/// 用档位而非任意输入：手机数字键盘 + 校验成本高；要任意值去桌面 settings.json 改。
+/// 档位对应秒数必须落在后端允许区间（0 或 60–86400），1 分钟是最小档。
+@Component
+struct SyncIntervalRow {
+  @Prop minutes: number = 5; // 0 = 关闭
+  onPick: (min: number) => void = () => {};
+
+  private options: number[] = [0, 1, 5, 10, 15, 30];
+
+  private labelOf(m: number): string {
+    return m === 0 ? '关闭' : (m + ' 分');
+  }
+
+  build() {
+    Column() {
+      Row() {
+        Text('定时同步').fontSize(13).fontColor(TEXT_SUB)
+        Blank()
+        Text(this.minutes === 0 ? '已关闭' : ('每 ' + this.minutes + ' 分钟'))
+          .fontSize(13)
+          .fontColor(INK)
+      }
+      .width('100%')
+      .margin({ top: 6 })
+
+      Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start }) {
+        ForEach(this.options, (m: number) => {
+          Button(this.labelOf(m), { type: ButtonType.Normal })
+            .height(30)
+            .borderRadius(9)
+            .padding({ left: 12, right: 12 })
+            .backgroundColor(this.minutes === m ? '#D7E6DC' : '#EFEAE0')
+            .fontColor(this.minutes === m ? INK : TEXT_SUB)
+            .fontSize(12)
+            .margin({ right: 6, top: 6 })
+            .onClick(() => this.onPick(m))
+        }, (m: number) => 'sync-iv-' + m)
+      }
+      .width('100%')
+
+      Text('打开应用期间每 N 分钟自动双向同步一次；关闭或切到后台不跑。')
+        .fontSize(10.5).fontColor(TEXT_SUB).width('100%').margin({ top: 6 })
+    }
+    .width('100%')
+    .margin({ top: 12 })
+  }
+}
+
+/// **笔记行**（书架「最近更新」与 S4 列表共用）。
+///
+/// 必须是 @Component + @Prop：原先的 `@Builder NoteRow(n: NoteItem)` 是**按值传参**，
+/// ArkTS 不会因为对象字段变化而重算 —— 2026-12-05 真机实测：另一端改名后
+/// 定时同步已把新标题写进本地清单（`export.db` 查得到），书架却仍显示旧标题，
+/// 切一次 tab 才变。与 KvRow / ActionButton 同一个坑。
+@Component
+struct NoteRowView {
+  @Prop n: NoteItem = new NoteItem();
+  onOpen: (guid: string, title: string) => void = () => {};
+  onLong: (n: NoteItem) => void = () => {};
+
+  build() {
+    Row() {
+      Column() {
+        Text(this.n.title).fontSize(14).fontColor(TEXT_MAIN).maxLines(2).width('100%')
+        Text(shortDate(this.n.data_modified) + ' · ' + this.n.location + ' · '
+          + formatSize(this.n.package_size))
+          .fontSize(10.5).fontColor(TEXT_SUB).margin({ top: 4 }).maxLines(1)
+      }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+      if (this.n.location.indexOf('/针灸病例/') >= 0) {
+        Text('病例').fontSize(10).fontColor(INK).margin({ left: 8 })
+      }
+      if (!this.n.downloaded) {
+        Text('未下载').fontSize(10).fontColor(CLAY).margin({ left: 8 })
+      }
+      if (this.n.has_attachment) {
+        Text('📎').fontSize(11).margin({ left: 4 })
+      }
+    }
+    .width('100%')
+    .padding({ top: 10, bottom: 10 })
+    .border({ width: { bottom: 1 }, color: LINE })
+    .onClick(() => this.onOpen(this.n.guid, this.n.title))
+    .gesture(LongPressGesture().onAction(() => this.onLong(this.n)))
+  }
+}
+
 @Entry
 @Component
 struct Index {
@@ -203,6 +292,9 @@ struct Index {
   // S7
   @State wifiFull: boolean = false;       // A3：Wi-Fi 环境下载全量笔记（默认关）
   @State allowCellular: boolean = false; // A4：使用流量下载
+  /// 只读笔记开关：开 = 仅可查看（新建/编辑/病例向导/删除全部拦截），关 = 恢复读写。
+  /// 本机偏好（preferences `zhiluo_settings.read_only_notes`），默认开（用户 2026-12-05 指定）。
+  @State readOnlyNotes: boolean = true;
   @State checkData: CheckData = new CheckData();
   @State blobProbeText: string = '未测'; // P3：wizBlob 二进制通道自检结果
   @State logLines: string[] = []; // 只在异常页展示（设置页已按用户要求撤掉入口）
@@ -210,6 +302,18 @@ struct Index {
   @State cloudEditing: boolean = false;  // 云端配置展开编辑
   @State cloudMsg: string = '';          // 云端保存 / 探测结论
   @State doctorMsg: string = '';         // 医师姓名保存提示
+
+  // ---- 定时同步（`docs/云存储定时存储逻辑.md` §6.1；2026-12-05 裁定①②⑤）----
+  /// 周期（分钟，0 = 关闭）。**本机偏好**，存 preferences `zhiluo_settings.syncIntervalMin`；
+  /// 不进 settings.obj（那是云端共享配置，多设备会互相覆盖周期）。
+  @State syncIntervalMin: number = 5;
+  /// 自重排计时器句柄（-1 = 没有在排）
+  private autoSyncTimerId: number = -1;
+  /// 上一轮自动同步的结论（**诊断用**，只读展示，如 `07:12 · 无变化`）。
+  /// 为什么必须有：计时链一旦静默死掉（回调抛异常 / 计时器被清后没重排），界面上
+  /// 一个症状都没有 —— 2026-12-05 真机踩过「1 分钟周期、亮屏前台、零导航，2 分半
+  /// 没跑过一轮」，全靠人肉猜。有了这行，设置页一眼能看出心跳还在不在。
+  @State autoTickText: string = '尚未运行';
 
   aboutToAppear(): void {
     // 待上行标记必须跨进程存活：保存只落了本机，若用户此刻被系统杀进程/直接关机，
@@ -251,6 +355,144 @@ struct Index {
     if (this.screen !== 'reader') {
       this.syncPendingUplink();
     }
+    // 回到前台/从编辑器返回：定时器重新计（§6.2）。编辑器那边 onPageHide 已停表，
+    // 这里重排 ⇒ 不会出现"刚从编辑器回来就立刻同步"的卡顿。
+    this.scheduleAutoSync();
+  }
+
+  /// 页面被独立路由（NoteEditor / CaseEditor）压住：**必须停表**。
+  /// Index 退居后台但手写 `setTimeout` 仍会触发，届时 `screen` 还是 `main`，
+  /// 光靠门条件拦不住（会卡一次 1.2–1.9s 的阻塞桥调用）。
+  onPageHide(): void {
+    this.stopAutoSync();
+  }
+
+  aboutToDisappear(): void {
+    this.stopAutoSync();
+  }
+
+  // ---------------- 定时同步（§6.1）
+
+  /// 周期毫秒；0 = 关闭
+  private syncIntervalMs(): number {
+    return this.syncIntervalMin * 60 * 1000;
+  }
+
+  /// 自重排（T6）：先清旧计时器再排下一轮，**不用裸 setInterval**
+  private scheduleAutoSync(): void {
+    this.stopAutoSync();
+    const ms: number = this.syncIntervalMs();
+    if (ms <= 0) {
+      return; // 关闭：不留计时器
+    }
+    this.autoSyncTimerId = setTimeout(() => this.autoSyncTick(), ms);
+  }
+
+  private stopAutoSync(): void {
+    if (this.autoSyncTimerId >= 0) {
+      clearTimeout(this.autoSyncTimerId);
+      this.autoSyncTimerId = -1;
+    }
+  }
+
+  /// 到点：门条件全过才跑，跑/跳过都排下一轮（跳过不是失败，绝不报错）
+  ///
+  /// **try/finally 是硬要求**（2026-12-05 真机校准）：自重排链条只要回调里抛一次异常，
+  /// 末尾的 `scheduleAutoSync()` 就永远不执行 ⇒ 定时同步**永久停摆，且界面无任何症状**
+  /// （实测：桌面改名后手机 2 分半、周期 1 分钟、亮屏前台、零导航也没动，手动点一下
+  /// 档位才复活）。所以这里异常一律吞掉、重排放进 `finally`。
+  private autoSyncTick(): void {
+    this.autoSyncTimerId = -1;
+    try {
+      if (this.autoSyncAllowed()) {
+        this.manualSync(false, true);
+      }
+    } catch (e) {
+      // 定时轮绝不把异常抛给 UI 线程，也绝不因此断链（T6）
+      this.autoTickText = this.hhmmNow() + ' · 异常已跳过';
+    } finally {
+      this.scheduleAutoSync();
+    }
+  }
+
+  /// `07:12` 形式（诊断文案用，不做本地化）
+  private hhmmNow(): string {
+    const d: Date = new Date();
+    const h: number = d.getHours();
+    const m: number = d.getMinutes();
+    return (h < 10 ? '0' + h.toString() : h.toString()) + ':' +
+      (m < 10 ? '0' + m.toString() : m.toString());
+  }
+
+  /// **定时轮的门条件**（§6.1，全过才跑）。
+  ///
+  /// 关键：`busy` / 流量 必须在这里拦，**不能**指望 manualSync 内部拦——那里会写
+  /// `statusText`（「正在同步中…」「等待 Wi-Fi…」），定时轮本该静默跳过却闪一下状态栏（T8）。
+  private autoSyncAllowed(): boolean {
+    if (this.busy) {
+      return false; // 手动/写后正在同步，手动优先（T2）
+    }
+    // 阅读器是内部状态 screen='reader'（不是路由）：桥调用阻塞，看正文时不能卡
+    if (this.screen !== 'main' && this.screen !== 'list') {
+      return false; // boot/onboarding/building/reader/error/storage 都不跑
+    }
+    if (!this.canDownload()) {
+      return false; // A4：蜂窝且未允许用流量 ⇒ 不自动跑（与写后收口同口径）
+    }
+    const o = this.settings.obj;
+    if (!o.enabled) {
+      return false;
+    }
+    // 配对判据看 obj（**不是** settings.sync.initialized：那是旧引擎字段）
+    if (o.user.trim().length === 0 || o.lib.trim().length === 0 || o.device.trim().length === 0) {
+      return false;
+    }
+    return true;
+  }
+
+  /// 设置页选周期：落盘 + 立即重排 + toast 给结论（改完即时生效，无需重启）
+  private setSyncInterval(min: number): void {
+    this.syncIntervalMin = min;
+    this.putLocal('syncIntervalMin', min);
+    this.scheduleAutoSync();
+    this.toast(min === 0 ? '已关闭定时同步' : ('定时同步已设为 ' + min + ' 分钟'));
+  }
+
+  /// **这一轮有没有实际变化**（T7 判据，2026-12-05 真机校准）。
+  ///
+  /// 不能只看 `outcome === 'NoChange'`：引擎的 NoChange 还要求 `phase_a.requests <= 2`，
+  /// 手机库小 ⇒ 「远端改名/改标签」这类只折叠日志的轮次会被报成 `NoChange`，
+  /// 于是这里跳过 `loadShelf` ⇒ 清单已更新、书架仍显示旧标题（真机实测：要切 tab 才变）。
+  /// 判据改成**实际产出**：committed 非空 / 折叠了日志记录 / 落了正文或字节 / 上行提交。
+  private syncRoundChanged(data: Object): boolean {
+    const rep = data as Record<string, Object>;
+    const cm = rep.committed as Object[];
+    if (cm !== undefined && cm !== null && cm.length > 0) {
+      return true;
+    }
+    const a = rep.phase_a as Record<string, Object>;
+    if (a !== undefined && a !== null) {
+      const rec = a.records as number;
+      if (rec !== undefined && rec > 0) {
+        return true;
+      }
+    }
+    const b = rep.phase_b as Record<string, Object>;
+    if (b !== undefined && b !== null) {
+      const bn = b.notes as number;
+      const bb = b.bytes as number;
+      if ((bn !== undefined && bn > 0) || (bb !== undefined && bb > 0)) {
+        return true;
+      }
+    }
+    const c = rep.phase_c as Record<string, Object>;
+    if (c !== undefined && c !== null) {
+      const cn = c.notes as number;
+      if (cn !== undefined && cn > 0) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /// 系统返回（左/右边缘侧滑进来的返回手势、返回键）默认会直接退出应用。
@@ -704,8 +946,17 @@ struct Index {
 
   /// `fromSettings` = 设置页「重新同步清单」按钮 ⇒ 开始/结束/被拦都用弹窗说清楚；
   /// TabBar 与同步页触发的自动同步保持原样（那里有常驻状态栏）。
-  private manualSync(fromSettings: boolean = false): void {
+  /// 手动同步 / 定时同步共用的执行体（§6.3）。
+  ///
+  /// `fromSettings` = 用户从设置页点的（结束后弹窗给结论）；
+  /// `auto` = 定时轮触发：**不弹窗、无变化时完全静默**（T3 / T7），
+  /// 且被 busy / 流量拦下时**不写 statusText**（T8，门条件已在 autoSyncAllowed 拦过一遍，
+  /// 这里是窄缝兜底）。
+  private manualSync(fromSettings: boolean = false, auto: boolean = false): void {
     if (this.busy) {
+      if (auto) {
+        return; // T8：定时轮静默跳过，不闪「正在同步中…」
+      }
       this.statusText = '正在同步中…';
       if (fromSettings) {
         this.alertResult('正在同步', '上一次同步还没结束，请等它完成后再点。');
@@ -714,6 +965,9 @@ struct Index {
     }
     // A4：关闭「使用流量下载」时蜂窝网络一律不自动下行。
     if (!this.canDownload()) {
+      if (auto) {
+        return; // T8：静默跳过（写后收口仍会置「待同步」文案，那是保存路径的事）
+      }
       this.statusText = '等待 Wi-Fi · 可在设置里打开「使用流量下载」';
       if (fromSettings) {
         this.alertResult('未开始同步',
@@ -722,8 +976,9 @@ struct Index {
       }
       return;
     }
+    const prevStatus: string = this.statusText; // T7：定时轮无变化时恢复它
     this.busy = true;
-    this.statusText = '正在双向同步…';
+    this.statusText = auto ? '定时同步中…' : '正在双向同步…';
     setTimeout(() => {
       // V3.11 writer：手动同步走**全量** obj_sync（A→fold→B→相位 C）——
       // 旧 reader 时代的 obj_sync_down 跳过相位 C ⇒ 下行删除裁决永不执行
@@ -732,14 +987,35 @@ struct Index {
       this.busy = false;
       if (!r.ok) {
         this.statusText = '同步失败：' + ErrorText.title(r.code);
-        if (fromSettings) {
+        if (auto) {
+          // T3：自动触发失败只留状态栏 + 日志（Rust 侧已写 sync.log），绝不弹窗
+          this.autoTickText = this.hhmmNow() + ' · 失败：' + r.code;
+        } else if (fromSettings) {
           this.alertError('重新同步清单', r);
         } else {
           this.fail(r);
         }
         return;
       }
+      const changed: boolean = this.syncRoundChanged(r.data);
+      if (!changed) {
+        // T7 / 裁定③：无变化 ⇒ 不给结论、不写日志；状态栏恢复原值。
+        // 但**定时轮仍要静默刷新一次书架**：变化判据可能因引擎口径（requests<=2）
+        // 把「只折叠了远端元数据」判成无变化，而本地清单其实已更新 ——
+        // 真机实测（2026-12-05）会出现「清单已新、书架还显示旧标题」。
+        // 刷新只读本地（tree+notes），不出网、不动状态栏。
+        if (auto) {
+          this.loadShelf();
+          this.refreshObjFetchList();
+          this.autoTickText = this.hhmmNow() + ' · 无变化';
+        }
+        this.statusText = auto ? prevStatus : '清单已是最新';
+        return;
+      }
       const base: string = '双向同步完成 · 正文按需补齐';
+      if (auto) {
+        this.autoTickText = this.hhmmNow() + ' · 有变化';
+      }
       this.statusText = base;
       this.loadShelf();
       this.refreshObjFetchList();
@@ -937,18 +1213,38 @@ struct Index {
   }
 
   // ---------------- V3.11 写路径（2026-12-02，A2 翻案）
+  /// 只读闸门：设置「只读笔记」打开时，所有写入口（新建/编辑/病例向导/删除）一律拦截。
+  /// 三处入口（openEditor / openCaseWizard / deleteNoteConfirm）都必须先过这一关，
+  /// 拦下时给 toast 说明去哪里关——静默 return 会变成「点了没反应」。
+  private ensureWritable(): boolean {
+    if (this.readOnlyNotes) {
+      this.toast('当前为只读模式 · 到设置「笔记库」关闭「只读笔记」后才能编辑');
+      return false;
+    }
+    return true;
+  }
+
   private openEditor(mode: string, guid: string, title: string, location: string): void {
+    if (!this.ensureWritable()) {
+      return;
+    }
     const p: NoteEditorParams = { mode: mode, guid: guid, title: title, location: location };
     router.pushUrl({ url: 'pages/NoteEditor', params: p });
   }
 
   private openCaseWizard(guid: string): void {
+    if (!this.ensureWritable()) {
+      return;
+    }
     const p: CaseParams = { guid: guid };
     router.pushUrl({ url: 'pages/CaseEditor', params: p });
   }
 
   /// 删除（进回收站，可恢复；上行由 obj_sync 裁决）
   private deleteNoteConfirm(guid: string, title: string): void {
+    if (!this.ensureWritable()) {
+      return;
+    }
     AlertDialog.show({
       title: '删除笔记',
       message: `「${title}」将移入回收站。若云端没有别的设备改动，删除会随下次同步上行。`,
@@ -1762,9 +2058,16 @@ struct Index {
       }
       this.darkReader = this.localPref.getSync('dark_reader', false) as boolean;
       this.allowCellular = this.localPref.getSync('allow_cellular', false) as boolean;
+      // 只读笔记开关：默认开。用户关闭后本机记住，不进云端配置（与 allow_cellular 同口径）
+      this.readOnlyNotes = this.localPref.getSync('read_only_notes', true) as boolean;
+      // 定时同步周期（分钟，0 = 关闭）：本机偏好，缺省 5（裁定①②）
+      const iv = this.localPref.getSync('syncIntervalMin', 5) as number;
+      this.syncIntervalMin = iv >= 0 ? iv : 5;
     } catch (e) {
       // 读不到就用默认值：不挡路，改一次就会写进去
     }
+    // 偏好读完才知道周期 ⇒ 这里起定时器（aboutToAppear 里不能提前排，否则用默认 5 分钟覆盖用户设置）
+    this.scheduleAutoSync();
   }
 
   /// 本机偏好写盘（putSync + flush，时机由我们掌握，不依赖 AppStorage 的隐式持久化）
@@ -2033,14 +2336,18 @@ struct Index {
             .alignItems(HorizontalAlign.Start)
             .justifyContent(FlexAlign.Center)
             .onClick(() => this.openFolder(f.path))
-          }, (f: FolderItem) => f.path)
+          }, (f: FolderItem) => f.path + '|' + f.name + '|' + f.total_count)
         }.width('100%')
       }
 
       this.SectionTitle('最近更新')
       ForEach(this.shelfNotes.slice(0, 4), (n: NoteItem) => {
-        this.NoteRow(n)
-      }, (n: NoteItem) => n.guid)
+          NoteRowView({
+            n: n,
+            onOpen: (g: string, t: string) => this.openNote(g, t),
+            onLong: (x: NoteItem) => this.noteActions(x),
+          })
+      }, (n: NoteItem) => n.guid + '|' + n.title + '|' + n.data_modified)
       Text('— 共 ' + this.libCount + ' 篇 —')
         .fontSize(11).fontColor(TEXT_SUB).margin({ top: 14 })
     }
@@ -2072,6 +2379,7 @@ struct Index {
     .onClick(() => this.openNote(n.guid, n.title))
     .gesture(LongPressGesture().onAction(() => this.noteActions(n)))
   }
+
 
   // ---------------- S4 笔记列表
   @Builder
@@ -2118,7 +2426,7 @@ struct Index {
           .padding({ top: 10, bottom: 10 })
           .border({ width: { bottom: 1 }, color: LINE })
           .onClick(() => this.openFolder(f.path))
-        }, (f: FolderItem) => f.path)
+        }, (f: FolderItem) => f.path + '|' + f.name + '|' + f.total_count)
         if (this.notes.length > 0) {
           this.SectionTitle('本目录笔记')
         }
@@ -2128,8 +2436,15 @@ struct Index {
           .fontSize(13).fontColor(TEXT_SUB).margin({ top: 20 })
       } else {
         ForEach(this.notes, (n: NoteItem) => {
-          this.NoteRow(n)
-        }, (n: NoteItem) => n.guid)
+            NoteRowView({
+            n: n,
+            onOpen: (g: string, t: string) => this.openNote(g, t),
+            onLong: (x: NoteItem) => this.noteActions(x),
+          })
+        // key 必须含**会随同步变化的展示字段**（标题/时间/大小）：只给 guid 时，
+        // ArkTS 认为 key 未变 ⇒ 行不重渲染。真机实测（2026-12-05）：另一端改名后
+        // 定时同步已把新标题落库，书架却要切一次 tab 才显示新名字。
+        }, (n: NoteItem) => n.guid + '|' + n.title + '|' + n.data_modified)
       }
     }
     .width('100%')
@@ -2294,6 +2609,15 @@ struct Index {
       }
 
       this.SectionTitle('笔记库')
+      // 只读笔记开关（与「使用流量下载」同一 ToggleRow 构件）：开=仅查看，关=可读写。
+      // 写入口闸门见 ensureWritable（openEditor / openCaseWizard / deleteNoteConfirm）。
+      this.ToggleRow('只读笔记', '打开时只能查看笔记；关闭后才能新建、编辑、删改。默认开。',
+        this.readOnlyNotes,
+        (v: boolean) => {
+          this.readOnlyNotes = v;
+          this.putLocal('read_only_notes', v);
+          this.toast(v ? '已开启只读 · 仅可查看笔记' : '已关闭只读 · 可以编辑笔记');
+        })
       KvRow({
         label: '外部目录',
         value: this.storageDir === null ? '未选择' :
@@ -2345,6 +2669,16 @@ struct Index {
         busy: this.busy,
         hint: '下行云端改动、上行本机编辑；结束后弹窗给篇数与文件副本结论',
         onTap: () => { this.manualSync(true); },
+      })
+      // 定时同步周期（裁定②）：改完立即重排计时器，无需重启/返回书架
+      SyncIntervalRow({
+        minutes: this.syncIntervalMin,
+        onPick: (min: number) => { this.setSyncInterval(min); },
+      })
+      // 心跳自证（只读）：没有这行，计时链静默死掉时界面看不出任何异常
+      KvRow({
+        label: '上次自动同步',
+        value: this.syncIntervalMin === 0 ? '已关闭' : this.autoTickText,
       })
 
       this.SectionTitle('下行策略')
